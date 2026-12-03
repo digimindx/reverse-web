@@ -1541,7 +1541,14 @@ impl Browser {
             .storage
             .get(AGENT_STORAGE_KEY)
             .and_then(|id| chat_agents::agent_by_id(&id))
-            .unwrap_or(AcpAgentId::ClaudeCode);
+            .unwrap_or_else(|| {
+                // No Claude Code CLI on this machine (Windows): start on LM Studio.
+                if ClaudeCliFinder::new().find().is_some() {
+                    AcpAgentId::ClaudeCode
+                } else {
+                    AcpAgentId::Deepseek
+                }
+            });
         let chat_model = stores
             .storage
             .get(MODEL_STORAGE_KEY)
@@ -3498,15 +3505,32 @@ impl Browser {
         // The scan's own model choice, when there is one.
         let model = self.redteam_model.as_ref().map(|(id, _)| id.clone());
         let wake = self.wake.clone();
-        let mut spawn = move |prompt: &str| {
+        // A local runner picked in the chat panel (LM Studio, Ollama) runs the scan's
+        // sessions too; without one the sessions are Claude Code CLI processes.
+        let local_runner = matches!(self.chat_agent, AcpAgentId::Deepseek | AcpAgentId::Glm)
+            .then_some(self.chat_agent);
+        let profile = self.mcp.as_ref().map(|mcp| mcp.tool_profile().clone());
+        let mut spawn = move |prompt: &str| -> Result<Box<dyn crate::agent::ChatAgent>, String> {
             let _ = prompt;
             let wake = wake.clone();
             let mcp = mcp
                 .as_ref()
                 .map(|(url, auth)| (url.as_str(), auth.as_str()));
-            crate::agent::AgentSession::spawn(&scratch, mcp, model.as_deref(), move || {
+            let wake = move || {
                 let _ = wake.unbounded_send(());
-            })
+            };
+            match local_runner {
+                // The runner's own loaded model (`auto`), not the Claude model of the picker.
+                Some(agent) => {
+                    chat_agents::spawn_agent(agent, None, &scratch, mcp, profile.clone(), wake)
+                }
+                None => Ok(Box::new(crate::agent::AgentSession::spawn(
+                    &scratch,
+                    mcp,
+                    model.as_deref(),
+                    wake,
+                )?)),
+            }
         };
         // What the store holds: for the discovery scope follow-up, and so each
         // probe is told the id of the request it works on.

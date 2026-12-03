@@ -19,7 +19,7 @@ use rever_tool_profile::risky_tools::own_cli_calls;
 use rever_tools_api::tool::ToolDef;
 use serde_json::{Value, json};
 
-use crate::agent::{AgentEvent, AgentSession};
+use crate::agent::{AgentEvent, ChatAgent};
 
 /// How many workers start at once. The TypeScript pool capped at 8, but eight sessions
 /// at once hit the model API's rate limits in the 2026-11-25 measurement and again on
@@ -1067,7 +1067,7 @@ struct TurnOutcome {
 
 struct Turn {
     /// `None` once the scan stopped the turn; dropping a session kills its CLI.
-    session: Option<AgentSession>,
+    session: Option<Box<dyn ChatAgent>>,
     label: Option<String>,
     /// The page URL this worker owns a tab for (page workers only).
     url: Option<String>,
@@ -1222,7 +1222,7 @@ pub struct ScanRun {
 }
 
 /// How the orchestrator spawns sessions: (prompt, label) → a live session.
-pub type Spawner<'a> = dyn FnMut(&str) -> Result<AgentSession, String> + 'a;
+pub type Spawner<'a> = dyn FnMut(&str) -> Result<Box<dyn ChatAgent>, String> + 'a;
 
 /// The dialog (and MCP `scan:launch`) speak the UI vocabulary
 /// "readonly" | "probe" | "redteam"; the orchestrator's full-power level is
@@ -2413,7 +2413,7 @@ mod tests {
     }
 
     type Asked = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
-    type Recorder = Box<dyn FnMut(&str) -> Result<AgentSession, String>>;
+    type Recorder = Box<dyn FnMut(&str) -> Result<Box<dyn ChatAgent>, String>>;
 
     /// A spawner that records what it is asked for and starts nothing.
     fn asking() -> (Asked, Recorder) {

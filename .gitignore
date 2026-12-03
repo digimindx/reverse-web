@@ -52,3 +52,4 @@ compat/out/
 
 target/
 *.lmorig
+*.orig

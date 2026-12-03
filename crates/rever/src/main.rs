@@ -145,10 +145,17 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    // Chrome's look: no title bar, the traffic lights sit in the tab strip.
+                    // macOS: Chrome's look, no title bar, the traffic lights sit in the tab strip.
+                    // Windows: a normal title bar. With a transparent one gpui draws no
+                    // frame and expects the app to mark drag and caption-button areas, which
+                    // this app does not do, so the window could not be moved or resized well.
                     titlebar: Some(TitlebarOptions {
-                        title: None,
-                        appears_transparent: true,
+                        title: if cfg!(windows) {
+                            Some("Rever".into())
+                        } else {
+                            None
+                        },
+                        appears_transparent: !cfg!(windows),
                         traffic_light_position: Some(point(
                             px(14.0),
                             px((shell::STRIP_HEIGHT - 12.0) / 2.0),

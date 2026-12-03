@@ -1,4 +1,12 @@
-﻿This is a fork of greekr4/rever-browser (MIT, (c) 2026 TaeVirus). Changes: Windows support (loopback TCP for the control socket instead of a Unix socket) and, soon, an LM Studio local provider. All credit for the original work goes to greekr4.
+﻿## About this fork
+
+This project is a fork of [rever-browser](https://github.com/greekr4/rever-browser) by greekr4 (MIT License, Copyright (c) 2026 TaeVirus). The original design, architecture and almost all of the code are their work, and all credit for it goes to them. The original LICENSE and copyright notice are kept unchanged.
+
+### What this fork adds
+- Windows support: the control socket uses loopback TCP (127.0.0.1) instead of a Unix socket, plus Windows build scripts.
+- Local AI through LM Studio (in progress).
+
+Maintained by digimindx. Issues specific to the Windows port belong here; everything else belongs upstream.
 
 <div align="center">
 

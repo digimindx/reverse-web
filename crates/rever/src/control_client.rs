@@ -3,17 +3,40 @@
 //! the model asks.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+type Stream = std::net::TcpStream;
+
+/// Unix: a socket path. Windows: `tcp://127.0.0.1:PORT`, loopback only.
+fn open(path: &str) -> std::io::Result<Stream> {
+    #[cfg(unix)]
+    {
+        Stream::connect(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let addr = path.strip_prefix("tcp://").unwrap_or(path);
+        let loopback = addr
+            .parse::<std::net::SocketAddr>()
+            .is_ok_and(|a| a.ip().is_loopback());
+        if !loopback {
+            return Err(std::io::Error::other("control endpoint must be loopback"));
+        }
+        Stream::connect(addr)
+    }
+}
 
 /// A tool may wait on the page (a navigation, a promise) for minutes.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub struct ControlClient {
-    writer: UnixStream,
-    reader: BufReader<UnixStream>,
+    writer: Stream,
+    reader: BufReader<Stream>,
     token: String,
 }
 
@@ -36,7 +59,7 @@ impl ControlClient {
         // ticket is just the token.
         let token = token.trim_start_matches("Bearer ").trim();
         let stream =
-            UnixStream::connect(path).map_err(|error| format!("control socket {path}: {error}"))?;
+            open(path).map_err(|error| format!("control socket {path}: {error}"))?;
         stream
             .set_read_timeout(Some(TOOL_TIMEOUT))
             .map_err(|error| error.to_string())?;

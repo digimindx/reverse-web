@@ -49,3 +49,6 @@ test-image/
 
 # rever-compat screenshot output
 compat/out/
+
+target/
+*.lmorig

@@ -11,6 +11,9 @@ use std::path::Path;
 pub mod paging;
 #[cfg(unix)]
 pub mod socket;
+#[cfg(not(unix))]
+#[path = "socket_tcp.rs"]
+pub mod socket;
 pub mod tool_profile;
 pub mod tool_profile_state;
 pub mod validation;

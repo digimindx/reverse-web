@@ -445,14 +445,25 @@ pub fn start_with(
         runtime: runtime.handle().clone(),
     });
 
-    let socket_path = context.data_dir.join("control.sock");
     let version = shared.version.clone();
-    let control = rever_control::socket::serve(&socket_path, &token, socket_handler(shared))
-        .map_err(|e| format!("failed to open the control socket: {e}"))?;
-
-    let url = socket_path.to_string_lossy().into_owned();
+    #[cfg(unix)]
+    let (control, url) = {
+        let socket_path = context.data_dir.join("control.sock");
+        let control = rever_control::socket::serve(&socket_path, &token, socket_handler(shared))
+            .map_err(|e| format!("failed to open the control socket: {e}"))?;
+        let url = socket_path.to_string_lossy().into_owned();
+        (control, url)
+    };
+    // Windows: loopback TCP on a port the system picks; the endpoint is `tcp://127.0.0.1:PORT`.
+    #[cfg(not(unix))]
+    let (control, url) = {
+        let control = rever_control::socket::serve(&token, socket_handler(shared))
+            .map_err(|e| format!("failed to open the control socket: {e}"))?;
+        let url = control.endpoint().to_owned();
+        (control, url)
+    };
     eprintln!("[control] listening on {url}");
-    write_endpoint_file(&endpoint_file, &url, Some(&socket_path), &token, &version);
+    write_endpoint_file(&endpoint_file, &url, Some(&url), &token, &version);
 
     Ok(ToolServer {
         url,
@@ -509,11 +520,11 @@ fn to_iso_string(ms: i64) -> String {
     )
 }
 
-fn write_endpoint_file(file: &Path, url: &str, socket: Option<&Path>, token: &str, version: &str) {
+fn write_endpoint_file(file: &Path, url: &str, socket: Option<&str>, token: &str, version: &str) {
     let endpoint = Endpoint {
         url,
         version,
-        socket: socket.map(|p| p.to_string_lossy().into_owned()),
+        socket: socket.map(str::to_owned),
         token,
         pid: std::process::id(),
         started_at: to_iso_string(now_ms()),

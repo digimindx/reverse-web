@@ -329,6 +329,9 @@ pub struct Engine {
     devtools: Devtools,
     servo: Servo,
     pages: Vec<Page>,
+    /// TEST 2 (Windows tab-close crash): closed tabs, hidden and kept whole (WebView,
+    /// painter and GL context) instead of destroyed while the app runs.
+    graveyard: Vec<Page>,
     events: Events,
     scale: f32,
     next_id: Rc<Cell<u32>>,
@@ -429,6 +432,7 @@ impl Engine {
             devtools,
             servo,
             pages: Vec::new(),
+            graveyard: Vec::new(),
             events: Events::default(),
             scale,
             next_id: Rc::new(Cell::new(1)),
@@ -523,7 +527,16 @@ impl Engine {
     }
 
     pub fn close(&mut self, id: TabId) {
-        self.pages.retain(|page| page.id != id);
+        if let Some(position) = self.pages.iter().position(|page| page.id == id) {
+            let page = self.pages.remove(position);
+            // Nothing of the page is destroyed: it stops painting and stays parked.
+            page.webview.hide();
+            self.graveyard.push(page);
+        }
+        // Closing a page can leave this thread with no current GL context.
+        if let Some(page) = self.pages.last() {
+            let _ = page.context.make_current();
+        }
     }
 
     /// The tab's WebView id hashed to a u64 — the same key the network tap
@@ -559,6 +572,13 @@ impl Engine {
     /// Ask Servo what each page holds; the answer comes as [`EngineEvent::Memory`].
     /// Every script thread walks its documents for it, so call it sparingly.
     pub fn measure_memory(&self) {
+        // TEST (Windows): the memory report asks servo-allocator for the size of heap
+        // blocks, and its Windows code calls HeapValidate on pointers that may not be
+        // process-heap blocks, which can abort the process with heap corruption
+        // (0xC0000374). No report on Windows until that is settled.
+        if cfg!(windows) {
+            return;
+        }
         use servo::profile_traits::mem::{MemoryReportResult, ReportKind};
         let (slot, wake) = (self.memory.clone(), self.wake.clone());
         let answered = servo_base::generic_channel::GenericCallback::new(

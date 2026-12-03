@@ -16,7 +16,7 @@ use gpui::{
 };
 use rever_ui_kit::i18n::Lang;
 use rever_ui_kit::text_input::{Submitted, TextInput};
-use rever_ui_state::constants::{ACP_AGENTS, AcpAgentDef, AcpProvider};
+use rever_ui_state::constants::{ACP_AGENTS, AcpAgentDef, AcpAgentId, AcpProvider};
 
 use crate::host::{AgentHealth, AgentHealthStatus, KeyProvider, SetupHost};
 use crate::ui::{
@@ -59,6 +59,19 @@ pub fn key_provider(def: &AcpAgentDef) -> Option<KeyProvider> {
         AcpProvider::Deepseek => Some(KeyProvider::Deepseek),
         AcpProvider::Acp | AcpProvider::ClaudeCli => None,
     }
+}
+
+/// The first-run list: the two local runners (LM Studio, Ollama) first, then the CLI
+/// agents. The cloud API-key providers are left out here; the model picker still has them.
+pub fn onboarding_agents() -> Vec<&'static AcpAgentDef> {
+    let local = |def: &&AcpAgentDef| matches!(def.id, AcpAgentId::Deepseek | AcpAgentId::Glm);
+    let mut agents: Vec<&AcpAgentDef> = ACP_AGENTS.iter().filter(local).collect();
+    agents.extend(
+        ACP_AGENTS
+            .iter()
+            .filter(|def| !local(def) && key_provider(def).is_none()),
+    );
+    agents
 }
 
 /// The command line under a row: how to install the agent, or how to sign in.
@@ -551,7 +564,7 @@ impl Render for OnboardingModal {
         let scanning = self.state.is_scanning();
 
         let mut rows = Vec::with_capacity(ACP_AGENTS.len());
-        for def in ACP_AGENTS {
+        for def in onboarding_agents() {
             rows.push(self.render_row(def, &tokens, lang, cx));
         }
 
@@ -651,7 +664,6 @@ impl Render for OnboardingModal {
 
 #[cfg(test)]
 mod tests {
-    use rever_ui_state::constants::AcpAgentId;
 
     use super::*;
 

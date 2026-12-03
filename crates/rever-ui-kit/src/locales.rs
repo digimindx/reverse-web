@@ -405,7 +405,7 @@ pub static STRINGS: &[(&str, &str, &str)] = &[
     ("onboard.copy", "Copy", "복사"),
     (
         "onboard.desc",
-        "Rever drives the browser through an AI agent. Use a subscription you already have, or paste an API key.",
+        "Rever drives the browser through an AI agent. Start a local model server (LM Studio or Ollama), or use a CLI agent you already have.",
         "Rever는 AI 에이전트로 브라우저를 조작합니다. 이미 쓰고 있는 구독을 그대로 쓰거나, API 키를 붙여넣으세요.",
     ),
     ("onboard.inUse", "In use", "사용 중"),

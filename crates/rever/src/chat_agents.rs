@@ -133,13 +133,24 @@ pub fn spawn_agent(
         }
         AcpAgentId::Anthropic => (ApiConfig::ANTHROPIC, || api_key(ApiProvider::Anthropic)),
         AcpAgentId::Openai => (ApiConfig::OPENAI, || api_key(ApiProvider::Openai)),
-        AcpAgentId::Glm => (ApiConfig::GLM, || api_key(ApiProvider::Glm)),
-        AcpAgentId::Deepseek => (ApiConfig::DEEPSEEK, || api_key(ApiProvider::Deepseek)),
+        // The GLM slot now runs Ollama (see ApiConfig::ollama).
+        AcpAgentId::Glm => (ApiConfig::ollama(), || Some("ollama".to_owned())),
+        // The DeepSeek slot now runs LM Studio's local server (see ApiConfig::lmstudio).
+        AcpAgentId::Deepseek => (ApiConfig::lmstudio(), || Some("lm-studio".to_owned())),
         AcpAgentId::Grok => (ApiConfig::GROK, grok_key),
     };
     Ok(Box::new(ApiSession::new(
         config, model, key, mcp, profile, wake,
     )))
+}
+
+/// A local runner is ready when something answers at its address.
+fn local_status(url: &str) -> (AgentHealthStatus, Option<String>) {
+    if crate::agent_api::local_server_up(url) {
+        (AgentHealthStatus::Ready, None)
+    } else {
+        (AgentHealthStatus::NotInstalled, None)
+    }
 }
 
 /// What stands between this machine and an agent. A missing piece is found by looking
@@ -155,8 +166,9 @@ fn status(agent: AcpAgentId) -> (AgentHealthStatus, Option<String>) {
     match agent {
         AcpAgentId::Anthropic => keyed(ApiProvider::Anthropic),
         AcpAgentId::Openai => keyed(ApiProvider::Openai),
-        AcpAgentId::Glm => keyed(ApiProvider::Glm),
-        AcpAgentId::Deepseek => keyed(ApiProvider::Deepseek),
+        // Local runners: ready when their server answers; the install hint is the start command.
+        AcpAgentId::Glm => local_status(&crate::agent_api::ollama_url()),
+        AcpAgentId::Deepseek => local_status(&crate::agent_api::lmstudio_url()),
         AcpAgentId::Grok if read_grok_login_file().logged_in => (AgentHealthStatus::Ready, None),
         AcpAgentId::Grok => keyed(ApiProvider::Grok),
         AcpAgentId::ClaudeCode => match ClaudeCliFinder::new().find() {

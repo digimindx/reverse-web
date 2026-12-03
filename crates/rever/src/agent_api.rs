@@ -48,6 +48,8 @@ pub struct ApiConfig {
     pub base_url: &'static str,
     pub default_model: &'static str,
     pub missing_key: &'static str,
+    /// Offer the model only a short list of tools (small local models drown in 100+).
+    pub lite: bool,
 }
 
 impl ApiConfig {
@@ -57,6 +59,7 @@ impl ApiConfig {
         base_url: "https://api.openai.com/v1",
         default_model: "gpt-4o",
         missing_key: "No OpenAI API key set. Add one in the model picker.",
+        lite: false,
     };
     pub const GROK: Self = Self {
         label: "Grok",
@@ -64,6 +67,7 @@ impl ApiConfig {
         base_url: rever_agent::grok_models::XAI_BASE_URL,
         default_model: rever_agent::grok_models::GROK_DEFAULT_MODEL,
         missing_key: "Not signed in to Grok. Run `grok login`, or add an xAI API key.",
+        lite: false,
     };
     pub const GLM: Self = Self {
         label: "GLM",
@@ -71,6 +75,7 @@ impl ApiConfig {
         base_url: "https://api.z.ai/api/paas/v4",
         default_model: "glm-5.3",
         missing_key: "No Z.ai API key set. Add one in the model picker.",
+        lite: false,
     };
     pub const DEEPSEEK: Self = Self {
         label: "DeepSeek",
@@ -78,14 +83,121 @@ impl ApiConfig {
         base_url: "https://api.deepseek.com",
         default_model: "deepseek-chat",
         missing_key: "No DeepSeek API key set. Add one in the model picker.",
+        lite: false,
     };
+    /// LM Studio's local server (OpenAI-compatible). The address is
+    /// `REVER_LMSTUDIO_URL` (default `http://127.0.0.1:1234/v1`). It needs no key.
+    pub fn lmstudio() -> Self {
+        Self::local("LM Studio", lmstudio_url())
+    }
+
+    /// Ollama's local server (OpenAI-compatible). The address is `REVER_OLLAMA_URL`
+    /// (default `http://127.0.0.1:11434/v1`). It needs no key.
+    pub fn ollama() -> Self {
+        Self::local("Ollama", ollama_url())
+    }
+
+    fn local(label: &'static str, url: String) -> Self {
+        Self {
+            label,
+            wire: Wire::ChatCompletions,
+            // Lives as long as the app; one small string per agent start.
+            base_url: Box::leak(url.into_boxed_str()),
+            default_model: LMSTUDIO_AUTO_MODEL,
+            missing_key: "A local server needs no key.",
+            lite: true,
+        }
+    }
     pub const ANTHROPIC: Self = Self {
         label: "Anthropic",
         wire: Wire::Anthropic,
         base_url: "https://api.anthropic.com/v1",
         default_model: "claude-opus-5-5",
         missing_key: "No Anthropic API key set. Add one in the model picker.",
+        lite: false,
     };
+}
+
+/// The address of a local server: the env var if set, else the default.
+fn local_url(var: &str, default: &str) -> String {
+    std::env::var(var)
+        .ok()
+        .map(|url| url.trim().trim_end_matches('/').to_owned())
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| default.to_owned())
+}
+
+pub fn lmstudio_url() -> String {
+    local_url("REVER_LMSTUDIO_URL", "http://127.0.0.1:1234/v1")
+}
+
+pub fn ollama_url() -> String {
+    local_url("REVER_OLLAMA_URL", "http://127.0.0.1:11434/v1")
+}
+
+/// `host:port` of a base URL like `http://127.0.0.1:1234/v1`.
+fn host_port(url: &str) -> Option<&str> {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let authority = rest.split('/').next()?;
+    (!authority.is_empty()).then_some(authority)
+}
+
+/// Whether something is listening at the server's address. Short timeout: the
+/// first-run screen asks this for each local runner.
+pub fn local_server_up(url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let Some(authority) = host_port(url) else {
+        return false;
+    };
+    let Ok(mut addrs) = authority.to_socket_addrs() else {
+        return false;
+    };
+    addrs.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok())
+}
+
+/// The model id that means "whatever LM Studio has loaded".
+pub const LMSTUDIO_AUTO_MODEL: &str = "auto";
+
+/// The tools a `lite` config offers: browse the page, read it, read the traffic.
+/// Nothing that changes scope, writes findings or runs a sweep.
+const LITE_TOOLS: &[&str] = &[
+    "browser_navigate",
+    "browser_snapshot",
+    "browser_click",
+    "browser_type",
+    "browser_scroll",
+    "browser_press_key",
+    "browser_click_selector",
+    "browser_type_selector",
+    "browser_wait_for",
+    "browser_tabs",
+    "browser_handle_dialog",
+    "dom_extract",
+    "console_logs",
+    "list_requests",
+    "get_request",
+    "tool_result_more",
+];
+
+/// `allowed` cut down to the lite list when the config asks for it.
+fn lite_filter(lite: bool, allowed: HashSet<String>) -> HashSet<String> {
+    if !lite {
+        return allowed;
+    }
+    allowed
+        .into_iter()
+        .filter(|name| LITE_TOOLS.contains(&name.as_str()))
+        .collect()
+}
+
+/// The first chat model in a `GET /models` reply (embedding models are skipped).
+fn first_chat_model(reply: &Value) -> Option<String> {
+    reply["data"]
+        .as_array()?
+        .iter()
+        .filter_map(|model| model["id"].as_str())
+        .find(|id| !id.to_ascii_lowercase().contains("embed"))
+        .map(str::to_owned)
 }
 
 /// A tool the model asked for. `input` is `Err` when its JSON did not parse.
@@ -415,6 +527,33 @@ impl Shared {
         (self.wake)();
     }
 
+    /// `auto` means the model LM Studio has loaded: ask its server which that is.
+    fn resolve_model(&self, model: &str) -> Result<String, String> {
+        if model != LMSTUDIO_AUTO_MODEL || !self.config.lite {
+            return Ok(model.to_owned());
+        }
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let text = http
+            .get(format!("{}/models", self.config.base_url))
+            .send()
+            .and_then(|response| response.text())
+            .map_err(|error| {
+                format!(
+                    "{} is not answering at {}: {error}. Start its local server and load a model.",
+                    self.config.label, self.config.base_url
+                )
+            })?;
+        let reply: Value = serde_json::from_str(&text).map_err(|error| {
+            format!("{} sent an unreadable model list: {error}", self.config.label)
+        })?;
+        first_chat_model(&reply).ok_or_else(|| {
+            format!("{} has no model available. Load or pull one, then try again.", self.config.label)
+        })
+    }
+
     /// Send one request and read its event stream, handing each `data:` payload to
     /// `each`.
     fn stream(
@@ -527,6 +666,7 @@ impl Shared {
             .push(json!({ "role": "user", "content": text }));
         loop {
             let model = self.model.lock().unwrap().clone();
+            let model = self.resolve_model(&model)?;
             let tools = conversation
                 .mcp
                 .as_ref()
@@ -534,7 +674,10 @@ impl Shared {
                 .unwrap_or_default();
             // Without a profile (no MCP server) there are no tools to gate.
             let allowed = match &self.profile {
-                Some(profile) => begin_direct_turn(profile.get(), &conversation.dispatched),
+                Some(profile) => lite_filter(
+                    self.config.lite,
+                    begin_direct_turn(profile.get(), &conversation.dispatched),
+                ),
                 None => HashSet::new(),
             };
             let (message, calls) =
@@ -835,5 +978,30 @@ mod tests {
         let (message, calls) = reply.finish().unwrap();
         assert_eq!(message["content"][0]["input"], json!({}));
         assert!(calls[0].input.is_err());
+    }
+
+    #[test]
+    fn lite_keeps_only_the_short_list() {
+        let all = allowed(&["browser_navigate", "scope_set", "finding_add", "get_request"]);
+        let lite = lite_filter(true, all.clone());
+        assert_eq!(lite, allowed(&["browser_navigate", "get_request"]));
+        assert_eq!(lite_filter(false, all.clone()), all);
+    }
+
+    #[test]
+    fn picks_first_chat_model_not_an_embedding_one() {
+        let reply = json!({ "data": [
+            { "id": "text-embedding-nomic-embed-text-v1.5" },
+            { "id": "qwen3.6-35b-a3b" },
+        ] });
+        assert_eq!(first_chat_model(&reply).as_deref(), Some("qwen3.6-35b-a3b"));
+        assert_eq!(first_chat_model(&json!({ "data": [] })), None);
+    }
+
+    #[test]
+    fn host_port_reads_authority_of_a_base_url() {
+        assert_eq!(host_port("http://127.0.0.1:1234/v1"), Some("127.0.0.1:1234"));
+        assert_eq!(host_port("http://localhost:11434"), Some("localhost:11434"));
+        assert_eq!(host_port("http:///v1"), None);
     }
 }

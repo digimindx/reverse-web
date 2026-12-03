@@ -130,29 +130,29 @@ pub const ACP_AGENTS: &[AcpAgentDef] = &[
     },
     AcpAgentDef {
         id: AcpAgentId::Glm,
-        name: "GLM (API)",
+        name: "Ollama (local)",
         command: "",
         fallback_bins: None,
         args: &[],
         env: &[],
         acp_supported: true,
         provider: Some(AcpProvider::Glm),
-        install_hint: "Add a Z.ai API key in settings",
+        install_hint: "ollama serve",
         login_hint: None,
-        icon: "Z",
+        icon: "O",
     },
     AcpAgentDef {
         id: AcpAgentId::Deepseek,
-        name: "DeepSeek (API)",
+        name: "LM Studio (local)",
         command: "",
         fallback_bins: None,
         args: &[],
         env: &[],
         acp_supported: true,
         provider: Some(AcpProvider::Deepseek),
-        install_hint: "Add a DeepSeek API key in settings",
+        install_hint: "lms server start",
         login_hint: None,
-        icon: "D",
+        icon: "L",
     },
     AcpAgentDef {
         id: AcpAgentId::ClaudeCode,
@@ -357,19 +357,10 @@ pub const MODEL_CATALOG: &[CatalogModel] = &[
     model(AcpAgentId::Grok, "grok-4.6", "Grok 4.6"),
     model(AcpAgentId::Grok, "grok-4.5", "Grok 4.5"),
     model(AcpAgentId::Grok, "grok-4.3", "Grok 4.3"),
-    // GLM (Z.ai) — exact ids (mirror of GLM_MODELS in the main process).
-    model(AcpAgentId::Glm, "glm-5.3", "GLM-5.3"),
-    model(AcpAgentId::Glm, "glm-5.3-flash", "GLM-5.3 Flash"),
-    model(AcpAgentId::Glm, "glm-5.3-flashx", "GLM-5.3 FlashX"),
-    model(AcpAgentId::Glm, "glm-5.2", "GLM-5.2"),
-    model(AcpAgentId::Glm, "glm-4.6", "GLM-4.6"),
-    // DeepSeek — exact ids of its OpenAI-compatible API.
-    model(AcpAgentId::Deepseek, "deepseek-chat", "DeepSeek Chat"),
-    model(
-        AcpAgentId::Deepseek,
-        "deepseek-reasoner",
-        "DeepSeek Reasoner",
-    ),
+    // Ollama (local, in the GLM slot): `auto` is the first model it lists.
+    model(AcpAgentId::Glm, "auto", "First available model"),
+    // LM Studio (local, in the DeepSeek slot): `auto` is whichever model is loaded.
+    model(AcpAgentId::Deepseek, "auto", "Loaded model"),
     // ACP CLIs — one row each so the agent shows; `default` keeps the CLI's own model.
     model(AcpAgentId::Opencode, "default", "Default"),
     model(AcpAgentId::Kimi, "default", "Default"),
@@ -462,14 +453,14 @@ mod tests {
     #[test]
     fn model_catalog_keeps_per_agent_model_count_and_order() {
         let count = |id| MODEL_CATALOG.iter().filter(|m| m.agent_id == id).count();
-        assert_eq!(MODEL_CATALOG.len(), 34);
+        assert_eq!(MODEL_CATALOG.len(), 29);
         assert_eq!(count(AcpAgentId::ClaudeCode), 5);
         assert_eq!(count(AcpAgentId::Codex), 2);
         assert_eq!(count(AcpAgentId::Anthropic), 4);
         assert_eq!(count(AcpAgentId::Openai), 4);
         assert_eq!(count(AcpAgentId::Grok), 4);
-        assert_eq!(count(AcpAgentId::Glm), 5);
-        assert_eq!(count(AcpAgentId::Deepseek), 2);
+        assert_eq!(count(AcpAgentId::Glm), 1);
+        assert_eq!(count(AcpAgentId::Deepseek), 1);
         for cli in ACP_AGENTS.iter().filter(|a| !a.args.is_empty()) {
             assert_eq!(count(cli.id), 1, "{}", cli.name);
         }
@@ -490,8 +481,8 @@ mod tests {
                 r#"[{"id":"anthropic","name":"Claude (API)","command":"","args":[],"acpSupported":true,"provider":"anthropic","installHint":"Add an Anthropic API key in settings","icon":"A"},"#,
                 r#"{"id":"openai","name":"OpenAI (API)","command":"","args":[],"acpSupported":true,"provider":"openai","installHint":"Add an OpenAI API key in settings","icon":"O"},"#,
                 r#"{"id":"grok","name":"Grok (API)","command":"","args":[],"acpSupported":true,"provider":"grok","installHint":"Add an xAI API key in settings","loginHint":"grok login","icon":"G"},"#,
-                r#"{"id":"glm","name":"GLM (API)","command":"","args":[],"acpSupported":true,"provider":"glm","installHint":"Add a Z.ai API key in settings","icon":"Z"},"#,
-                r#"{"id":"deepseek","name":"DeepSeek (API)","command":"","args":[],"acpSupported":true,"provider":"deepseek","installHint":"Add a DeepSeek API key in settings","icon":"D"},"#,
+                r#"{"id":"glm","name":"Ollama (local)","command":"","args":[],"acpSupported":true,"provider":"glm","installHint":"ollama serve","icon":"O"},"#,
+                r#"{"id":"deepseek","name":"LM Studio (local)","command":"","args":[],"acpSupported":true,"provider":"deepseek","installHint":"lms server start","icon":"L"},"#,
                 r#"{"id":"claude-code","name":"Claude Code","command":"claude","args":[],"acpSupported":true,"provider":"claude-cli","installHint":"npm i -g @anthropic-ai/claude-code","loginHint":"claude login","icon":"C"},"#,
                 r#"{"id":"codex","name":"Codex","command":"codex-acp","args":[],"acpSupported":true,"installHint":"npm i -g @agentclientprotocol/codex-acp","loginHint":"codex login","icon":"X"},"#,
                 r#"{"id":"opencode","name":"OpenCode","command":"opencode","args":["acp"],"acpSupported":true,"installHint":"curl -fsSL https://opencode.ai/install | bash","loginHint":"opencode auth login","icon":"O"},"#,
@@ -516,10 +507,8 @@ mod tests {
                 r#"{"agentId":"openai","modelId":"gpt-4o-mini","name":"GPT-4o mini"},{"agentId":"openai","modelId":"o3","name":"o3"},"#,
                 r#"{"agentId":"openai","modelId":"o4-mini","name":"o4-mini"},{"agentId":"grok","modelId":"grok-4.7","name":"Grok 4.7"},"#,
                 r#"{"agentId":"grok","modelId":"grok-4.6","name":"Grok 4.6"},{"agentId":"grok","modelId":"grok-4.5","name":"Grok 4.5"},"#,
-                r#"{"agentId":"grok","modelId":"grok-4.3","name":"Grok 4.3"},{"agentId":"glm","modelId":"glm-5.3","name":"GLM-5.3"},"#,
-                r#"{"agentId":"glm","modelId":"glm-5.3-flash","name":"GLM-5.3 Flash"},{"agentId":"glm","modelId":"glm-5.3-flashx","name":"GLM-5.3 FlashX"},"#,
-                r#"{"agentId":"glm","modelId":"glm-5.2","name":"GLM-5.2"},{"agentId":"glm","modelId":"glm-4.6","name":"GLM-4.6"},"#,
-                r#"{"agentId":"deepseek","modelId":"deepseek-chat","name":"DeepSeek Chat"},{"agentId":"deepseek","modelId":"deepseek-reasoner","name":"DeepSeek Reasoner"},"#,
+                r#"{"agentId":"grok","modelId":"grok-4.3","name":"Grok 4.3"},{"agentId":"glm","modelId":"auto","name":"First available model"},"#,
+                r#"{"agentId":"deepseek","modelId":"auto","name":"Loaded model"},"#,
                 r#"{"agentId":"opencode","modelId":"default","name":"Default"},{"agentId":"kimi","modelId":"default","name":"Default"},"#,
                 r#"{"agentId":"cursor","modelId":"default","name":"Default"},{"agentId":"copilot","modelId":"default","name":"Default"},"#,
                 r#"{"agentId":"hermes","modelId":"default","name":"Default"},{"agentId":"omp","modelId":"default","name":"Default"},"#,
